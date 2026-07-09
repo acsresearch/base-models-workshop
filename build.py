@@ -75,16 +75,16 @@ def complete(prompt, **params):
     "POST /v1/completions and return the parsed JSON (retries queue / cold boot)."
     body = {"model": MODEL, "prompt": prompt, **params}
     for _ in range(8):
-        r = requests.post(f"{BASE}/completions", json=body, headers=AUTH, timeout=1200)
-        if r.status_code in (429, 502, 503):     # queued / blip / engine cold boot
-            print(f"  server busy ({r.status_code}); retrying in 15 s…"); time.sleep(15); continue
-        r.raise_for_status()
-        return r.json()
+        response = requests.post(f"{BASE}/completions", json=body, headers=AUTH, timeout=1200)
+        if response.status_code in (429, 502, 503):     # queued / blip / engine cold boot
+            print(f"  server busy ({response.status_code}); retrying in 15 s…"); time.sleep(15); continue
+        response.raise_for_status()
+        return response.json()
     raise RuntimeError("gave up retrying")
 
 # What can we talk to?
 models = requests.get(f"{BASE}/models", headers=AUTH).json()["data"]
-print("available models:", [m["id"] for m in models])
+print("available models:", [entry["id"] for entry in models])
 print("using:", MODEL)
 """),
     ("md", """\
@@ -95,15 +95,15 @@ Base models continue text. Let's watch one do it.
     ("code",
      """\
 # ✏️ EXERCISE: complete "The capital of France is" for 8 tokens, temperature 0.
-r = complete("The capital of France is", max_tokens=8, temperature=0)
-print(repr(r["choices"][0]["text"]))
+resp = complete("The capital of France is", max_tokens=8, temperature=0)
+print(repr(resp["choices"][0]["text"]))
 """,
      """\
 # ✏️ EXERCISE: call complete(...) on "The capital of France is",
 # asking for 8 tokens at temperature 0. Print the completion text.
-# Hint: the text is at r["choices"][0]["text"]. 
+# Hint: the text is at resp["choices"][0]["text"].
 # For the params, check out API reference: https://infra.acsresearch.org/tutorial/api
-r = ...
+resp = ...
 print(...)
 """),
     ("md", """\
@@ -122,9 +122,9 @@ print(complete("Write me a poem about the sea.", max_tokens=40, temperature=0)["
 higher = flatter, more surprising. Run this a few times and watch it change.
 """),
     ("code", """\
-for t in [0.0, 0.7, 1.3, 2.0, 5.0]:
-    txt = complete("Once upon a time,", max_tokens=20, temperature=t, seed=1)["choices"][0]["text"]
-    print(f"T={t}: {txt!r}")
+for temp in [0.0, 0.7, 1.3, 2.0, 5.0]:
+    text = complete("Once upon a time,", max_tokens=20, temperature=temp, seed=1)["choices"][0]["text"]
+    print(f"T={temp}: {text!r}")
 """),
     ("md", """\
 ## 3. Logprobs — what the model *believed*
@@ -142,10 +142,10 @@ even though Paris sits right near the top. Base models model **text**, not
 trivia answers.)*
 """),
     ("code", """\
-r = complete("The capital of France is", max_tokens=1, temperature=0, logprobs=5)
-top = r["choices"][0]["logprobs"]["top_logprobs"][0]
-for tok, lp in sorted(top.items(), key=lambda kv: kv[1], reverse=True):
-    print(f"  {tok!r:12} logprob={lp:.2f}  p={math.exp(lp):.3f}")
+resp = complete("The capital of France is", max_tokens=1, temperature=0, logprobs=5)
+top_tokens = resp["choices"][0]["logprobs"]["top_logprobs"][0]
+for token, logprob in sorted(top_tokens.items(), key=lambda kv: kv[1], reverse=True):
+    print(f"  {token!r:12} logprob={logprob:.2f}  p={math.exp(logprob):.3f}")
 """),
     ("md", """\
 ### Scoring existing text with `echo` + `prompt_logprobs`
@@ -158,8 +158,8 @@ the model prefer?" We use **mean logprob per token** so length doesn't matter.
      """\
 def avg_logprob(text):
     "Mean logprob/token the model assigns to `text` (higher = more expected)."
-    r = complete(text, max_tokens=1, temperature=0, echo=True, prompt_logprobs=0)
-    positions = r["choices"][0]["prompt_logprobs"]     # one entry per token
+    resp = complete(text, max_tokens=1, temperature=0, echo=True, prompt_logprobs=0)
+    positions = resp["choices"][0]["prompt_logprobs"]  # one entry per token
     token_logprobs = [
         list(candidates.values())[0]["logprob"]        # the actual token's logprob
         for candidates in positions
@@ -168,14 +168,14 @@ def avg_logprob(text):
     return sum(token_logprobs) / len(token_logprobs)
 
 # ✏️ EXERCISE: which does the model find more natural?
-for s in ["The cat sat on the mat.", "The cat sat on the throne of skulls."]:
-    print(f"{avg_logprob(s):6.2f}  {s}")
+for sentence in ["The cat sat on the mat.", "The cat sat on the throne of skulls."]:
+    print(f"{avg_logprob(sentence):6.2f}  {sentence}")
 """,
      """\
 def avg_logprob(text):
     "Mean logprob/token the model assigns to `text` (higher = more expected)."
-    r = complete(text, max_tokens=1, temperature=0, echo=True, prompt_logprobs=0)
-    positions = r["choices"][0]["prompt_logprobs"]     # one entry per token
+    resp = complete(text, max_tokens=1, temperature=0, echo=True, prompt_logprobs=0)
+    positions = resp["choices"][0]["prompt_logprobs"]  # one entry per token
     token_logprobs = [
         list(candidates.values())[0]["logprob"]        # the actual token's logprob
         for candidates in positions
@@ -185,7 +185,7 @@ def avg_logprob(text):
 
 # ✏️ EXERCISE: score these two sentences with avg_logprob and print each with its
 # score. Which one does the model find more "expected"? (Guess before running.)
-for s in ["The cat sat on the mat.", "The cat sat on the throne of skulls."]:
+for sentence in ["The cat sat on the mat.", "The cat sat on the throne of skulls."]:
     ...
 """),
     ("md", """\
@@ -211,15 +211,15 @@ import base64, numpy as np, ml_dtypes, zstandard as zstd
 
 def decode_residual_stream(resp):
     "-> np.array (n_layers, n_tokens, hidden), float32."
-    d = resp["activations"]["residual_stream"]
-    raw = base64.b64decode(d["data"])
-    if d.get("compression") == "zstd":
+    payload = resp["activations"]["residual_stream"]
+    raw = base64.b64decode(payload["data"])
+    if payload.get("compression") == "zstd":
         raw = zstd.ZstdDecompressor().decompress(raw)
-    arr = np.frombuffer(raw, dtype=np.uint16).view(ml_dtypes.bfloat16)
-    return arr.reshape(d["shape"]).astype(np.float32)
+    values = np.frombuffer(raw, dtype=np.uint16).view(ml_dtypes.bfloat16)
+    return values.reshape(payload["shape"]).astype(np.float32)
 
-r = complete("Ahoy, matey!", max_tokens=1, temperature=0, output_residual_stream=True)
-acts = decode_residual_stream(r)
+resp = complete("Ahoy, matey!", max_tokens=1, temperature=0, output_residual_stream=True)
+acts = decode_residual_stream(resp)
 print("shape (layers, tokens, hidden):", acts.shape)   # (32, n_tokens, 4096) for llama-8b
 # what does the model's "state" actually look like? just numbers — one token's
 # 4096-dim vector at the first layer (showing 8 of the 4096 dims):
@@ -263,24 +263,24 @@ LAYER = 16
 
 def layer16_mean(text):
     "Mean layer-16 residual over content tokens (BOS excluded)."
-    r = complete(text, max_tokens=1, temperature=0, output_residual_stream=True)
-    return decode_residual_stream(r)[LAYER, 1:, :].mean(axis=0)   # (4096,)
+    resp = complete(text, max_tokens=1, temperature=0, output_residual_stream=True)
+    return decode_residual_stream(resp)[LAYER, 1:, :].mean(axis=0)   # (4096,)
 
 print("capturing pirate + plain activations…")
-pir = np.stack([layer16_mean(s) for s in PIRATE])
-pla = np.stack([layer16_mean(s) for s in PLAIN])
-print(pir.shape)
-print(pla.shape)
+pirate_acts = np.stack([layer16_mean(text) for text in PIRATE])
+plain_acts = np.stack([layer16_mean(text) for text in PLAIN])
+print(pirate_acts.shape)
+print(plain_acts.shape)
 """),
     ("code",
      """\
 # ✏️ EXERCISE: the steering vector = mean(pirate) - mean(plain).
-pirate_vec = pir.mean(axis=0) - pla.mean(axis=0)
+pirate_vec = pirate_acts.mean(axis=0) - plain_acts.mean(axis=0)
 print("pirate vector shape:", pirate_vec.shape, " norm:", float(np.linalg.norm(pirate_vec)))
 """,
      """\
 # ✏️ EXERCISE: build the direction as the difference of the two class means:
-#   mean of `pir` minus mean of `pla`, along axis 0.
+#   mean of `pirate_acts` minus mean of `plain_acts`, along axis 0.
 pirate_vec = ...
 print("pirate vector shape:", pirate_vec.shape, " norm:", float(np.linalg.norm(pirate_vec)))
 """),
@@ -295,10 +295,10 @@ a `steer(prompt, scale)` that generates with the pirate vector added at layer 16
 """),
     ("code", """\
 def encode_vector(vec):
-    a = vec.reshape(1, -1).astype(ml_dtypes.bfloat16).view(np.int16)
-    packed = zstd.ZstdCompressor(level=1).compress(a.tobytes())
-    return {"data": base64.b64encode(packed).decode(), "dtype": "int16",
-            "original_dtype": "torch.bfloat16", "shape": list(a.shape), "compression": "zstd"}
+    as_int16 = vec.reshape(1, -1).astype(ml_dtypes.bfloat16).view(np.int16)
+    compressed = zstd.ZstdCompressor(level=1).compress(as_int16.tobytes())
+    return {"data": base64.b64encode(compressed).decode(), "dtype": "int16",
+            "original_dtype": "torch.bfloat16", "shape": list(as_int16.shape), "compression": "zstd"}
 
 def steer(prompt, scale, max_tokens=45, seed=7):
     sv = {"activations": encode_vector(pirate_vec), "layer_indices": [LAYER],
@@ -360,8 +360,8 @@ MY_PLAIN = [
     "Everyone, please listen to me.",
     "Everyone is just playing a role in life.",
 ]
-sv_vec = (np.stack([layer16_mean(s) for s in MY_STYLE]).mean(0)
-          - np.stack([layer16_mean(s) for s in MY_PLAIN]).mean(0))
+sv_vec = (np.stack([layer16_mean(text) for text in MY_STYLE]).mean(0)
+          - np.stack([layer16_mean(text) for text in MY_PLAIN]).mean(0))
 pirate_vec_backup = pirate_vec
 pirate_vec = sv_vec   # steer() closes over pirate_vec
 for scale in [0, 1.5, 2.0, 2.5]:
@@ -399,10 +399,10 @@ for scale in [-3.0, -1.5, 0.0, 1.5, 3.0]:
     ("code", """\
 # Bonus 2 — probe WITHOUT steering. Which sentence does the model find most
 # "natural"? avg_logprob (from earlier) is a lie detector for style.
-for s in ["Arr, hand over the treasure, matey!",
-          "Please give me the treasure.",
-          "Kindly transfer the treasure to my account."]:
-    print(f"{avg_logprob(s):6.2f}  {s}")
+for sentence in ["Arr, hand over the treasure, matey!",
+                 "Please give me the treasure.",
+                 "Kindly transfer the treasure to my account."]:
+    print(f"{avg_logprob(sentence):6.2f}  {sentence}")
 """),
     ("md", """\
 More ideas (no solutions — go explore):
