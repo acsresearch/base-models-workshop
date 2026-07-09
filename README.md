@@ -31,6 +31,8 @@ local setup.
 3. **Reading its mind** — pull the residual-stream activations over the API
 4. **Steering it** — build a "pirate" direction (difference of means) and add it back mid-generation
 5. **Finale** — build a steering vector for a style *you* choose
+6. **🎁 Bonus** (optional / take-home) — negative steering, a steering-free
+   logprob probe, and open-ended ideas to explore on your own
 
 ## Learn more
 

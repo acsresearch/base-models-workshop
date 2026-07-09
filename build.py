@@ -367,6 +367,44 @@ MY_PLAIN = [
 # so either reassign it (keep a backup!) or copy steer() and swap the vector.
 """),
     ("md", """\
+## 🎁 Bonus — keep exploring (optional / take-home)
+
+If there's time (or afterwards): the same three moves — read, build, steer —
+open up a lot. A few self-contained things to try. None need anything beyond
+what you already have running.
+"""),
+    ("code", """\
+# Bonus 1 — steer the OTHER way. A negative scale pushes AWAY from pirate:
+# the model works to avoid nautical words. (Uses the pirate vector from above.)
+for scale in [-3.0, -1.5, 0.0, 1.5, 3.0]:
+    print(f"scale {scale:+}: {steer('The old sailor looked at the sea and said,', scale)[:90]!r}")
+"""),
+    ("code", """\
+# Bonus 2 — probe WITHOUT steering. Which sentence does the model find most
+# "natural"? avg_logprob (from earlier) is a lie detector for style — no
+# activations needed, so this works even if the activation engine is busy.
+for s in ["Arr, hand over the treasure, matey!",
+          "Please give me the treasure.",
+          "Kindly transfer the treasure to my account."]:
+    print(f"{avg_logprob(s):6.2f}  {s}")
+"""),
+    ("md", """\
+More ideas (no solutions — go explore):
+
+- **Sweep the layer.** We steered layer 16. Capture at layers 8 / 12 / 20 too
+  (`decode_residual_stream(...)[L]`), build a vector at each, and see which
+  layer steers best. Where does "pirate" live?
+- **Two vectors at once.** `apply_steering_vectors` takes a *list* — steer
+  pirate **and** your own style together, and watch them blend or fight.
+- **Find the breaking point.** Push the scale to 5, 8, 10 — how does it fail?
+  Repetition? Gibberish? Is the failure the same for every prompt?
+- **Compare models.** `trinity-truebase` and `llama-405b` also support
+  activations (`GET /v1/models`). Does the same recipe transfer?
+
+The whole platform is one endpoint — `POST /v1/completions` — so every idea
+above is a few lines away.
+"""),
+    ("md", """\
 ## Where to go next
 
 - **The full API** — sampling knobs, batching, streaming, the activation
