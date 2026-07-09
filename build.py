@@ -23,7 +23,7 @@ CELLS: list[tuple] = [
 
 Welcome! In the next ~90 minutes you'll go from *"what even is a base model"* to
 **reading a model's mind and steering it to talk like a pirate** — all over a
-plain HTTP API, no GPU on your laptop.
+plain HTTP API.
 
 Cells marked **✏️ EXERCISE** have a `TODO` for you to fill in; we'll do them
 together. Everything else you can just run.
@@ -35,8 +35,7 @@ together. Everything else you can just run.
 4. Changing it — build a **pirate steering vector** (25 min)
 5. Finale — build **your own** style vector (15 min)
 
-**What you need:** the API key from your signup (paste it below). That's it
-— Colab already has Python, `requests`, and `numpy`.
+**What you need:** the API key from your signup (paste it below).
 """),
     ("md", """\
 ## Why base models?
@@ -60,9 +59,9 @@ The catch: you must **think in completions**, not instructions. Prompt with the
 *start of the text you want*, not a request for it.
 """),
     ("code", """\
-# Run me first — config + a tiny HTTP helper. `requests` and `numpy` ship with
-# Colab; the activation part later pip-installs two small extras.
-import os, time
+# Run me first — config + a tiny HTTP helper.
+# the activation part later pip-installs two small extras.
+import os, time, math
 from getpass import getpass
 
 import requests
@@ -102,7 +101,8 @@ print(repr(r["choices"][0]["text"]))
      """\
 # ✏️ EXERCISE: call complete(...) on "The capital of France is",
 # asking for 8 tokens at temperature 0. Print the completion text.
-# Hint: the text is at r["choices"][0]["text"].
+# Hint: the text is at r["choices"][0]["text"]. 
+# For the params, check out API reference: https://infra.acsresearch.org/tutorial/api
 r = ...
 print(...)
 """),
@@ -122,7 +122,7 @@ print(complete("Write me a poem about the sea.", max_tokens=40, temperature=0)["
 higher = flatter, more surprising. Run this a few times and watch it change.
 """),
     ("code", """\
-for t in [0.0, 0.7, 1.3]:
+for t in [0.0, 0.7, 1.3, 2.0, 5.0]:
     txt = complete("Once upon a time,", max_tokens=20, temperature=t, seed=1)["choices"][0]["text"]
     print(f"T={t}: {txt!r}")
 """),
@@ -130,8 +130,11 @@ for t in [0.0, 0.7, 1.3]:
 ## 3. Logprobs — what the model *believed*
 
 Ask for `logprobs` and the response tells you, per generated token, the top
-alternatives and their log-probabilities. This is the base-model superpower:
-you see the distribution, not just the sample.
+alternatives and their log-probabilities — the *distribution*, not just the one
+sampled token. (Instruct models expose logprobs too; what a **base** model
+changes is *what the distribution is over* — a prior over raw text rather than
+an assistant's filtered reply — and, next, that you can score *any* text you
+hand it.)
 
 *(The single most likely token might surprise you — for "The capital of France
 is", the model often prefers `" a"` (as in "…is a city of…") over `" Paris"`,
@@ -142,7 +145,7 @@ trivia answers.)*
 r = complete("The capital of France is", max_tokens=1, temperature=0, logprobs=5)
 top = r["choices"][0]["logprobs"]["top_logprobs"][0]
 for tok, lp in sorted(top.items(), key=lambda kv: kv[1], reverse=True):
-    print(f"  {tok!r:12} logprob={lp:.2f}  p={2.718**lp:.3f}")
+    print(f"  {tok!r:12} logprob={lp:.2f}  p={math.exp(lp):.3f}")
 """),
     ("md", """\
 ### Scoring existing text with `echo` + `prompt_logprobs`
@@ -156,9 +159,13 @@ the model prefer?" We use **mean logprob per token** so length doesn't matter.
 def avg_logprob(text):
     "Mean logprob/token the model assigns to `text` (higher = more expected)."
     r = complete(text, max_tokens=1, temperature=0, echo=True, prompt_logprobs=0)
-    pl = r["choices"][0]["prompt_logprobs"]
-    lps = [list(d.values())[0]["logprob"] for d in pl if d]   # d is None at position 0
-    return sum(lps) / len(lps)
+    positions = r["choices"][0]["prompt_logprobs"]     # one entry per token
+    token_logprobs = [
+        list(candidates.values())[0]["logprob"]        # the actual token's logprob
+        for candidates in positions
+        if candidates is not None                      # position 0 has no token before it
+    ]
+    return sum(token_logprobs) / len(token_logprobs)
 
 # ✏️ EXERCISE: which does the model find more natural?
 for s in ["The cat sat on the mat.", "The cat sat on the throne of skulls."]:
@@ -168,9 +175,13 @@ for s in ["The cat sat on the mat.", "The cat sat on the throne of skulls."]:
 def avg_logprob(text):
     "Mean logprob/token the model assigns to `text` (higher = more expected)."
     r = complete(text, max_tokens=1, temperature=0, echo=True, prompt_logprobs=0)
-    pl = r["choices"][0]["prompt_logprobs"]
-    lps = [list(d.values())[0]["logprob"] for d in pl if d]   # d is None at position 0
-    return sum(lps) / len(lps)
+    positions = r["choices"][0]["prompt_logprobs"]     # one entry per token
+    token_logprobs = [
+        list(candidates.values())[0]["logprob"]        # the actual token's logprob
+        for candidates in positions
+        if candidates is not None                      # position 0 has no token before it
+    ]
+    return sum(token_logprobs) / len(token_logprobs)
 
 # ✏️ EXERCISE: score these two sentences with avg_logprob and print each with its
 # score. Which one does the model find more "expected"? (Guess before running.)
@@ -182,10 +193,11 @@ for s in ["The cat sat on the mat.", "The cat sat on the throne of skulls."]:
 
 Add `output_residual_stream=True` and the response carries the model's
 **internal activations** — the residual stream at every layer, for every token.
-These run on a separate engine (first call cold-boots ~2 min; we pre-warmed it).
 
 The activations come back compressed; here's the decode helper (bf16 packed as
-int16 + zstd + base64). You don't need to memorize this — just run it.
+int16 + zstd + base64). You don't need to memorize this — just run it. (The same
+helper and the full response format live in the
+[activation-harvesting docs](https://infra.acsresearch.org/tutorial/activation-harvesting).)
 """),
     ("code", """\
 # One-time deps for the activation part (numpy is already in Colab; these two
@@ -209,6 +221,9 @@ def decode_residual_stream(resp):
 r = complete("Ahoy, matey!", max_tokens=1, temperature=0, output_residual_stream=True)
 acts = decode_residual_stream(r)
 print("shape (layers, tokens, hidden):", acts.shape)   # (32, n_tokens, 4096) for llama-8b
+# what does the model's "state" actually look like? just numbers — one token's
+# 4096-dim vector at the first layer (showing 8 of the 4096 dims):
+print("layer 0, token 0, first 8 dims:", acts[0, 0, :8])
 """),
     ("md", """\
 ## 5. Building a "pirate" steering vector
@@ -218,7 +233,7 @@ The idea (representation engineering / "activation steering"): find a
 generation to push the model that way.
 
 To find it: capture activations for some **pirate** text and some **plain**
-text, and take the **difference of the means**. On a base model the recipe that
+text (which differ only in the pirate-ness but not other aspects like content), and take the **difference of the means**. On a base model the recipe that
 works is to contrast *actual text in the target style* — not instructions like
 "talk like a pirate" (a base model won't obey those).
 
@@ -254,6 +269,8 @@ def layer16_mean(text):
 print("capturing pirate + plain activations…")
 pir = np.stack([layer16_mean(s) for s in PIRATE])
 pla = np.stack([layer16_mean(s) for s in PLAIN])
+print(pir.shape)
+print(pla.shape)
 """),
     ("code",
      """\
@@ -295,14 +312,14 @@ print("scale 0:", steer("The weather forecast for tomorrow says", 0.0)[:90])
     ("code",
      """\
 # ✏️ EXERCISE: sweep the scale and watch the pirate emerge (then collapse).
-for scale in [0, 1.5, 2.0, 2.5, 3.0]:
+for scale in [0, 1.0, 1.5, 2.0, 2.5, 3.0]:
     print(f"scale {scale}: {steer('The weather forecast for tomorrow says', scale)[:90]!r}")
 """,
      """\
 # ✏️ EXERCISE: loop over scales [0, 1.5, 2.0, 2.5, 3.0], call steer(...) on
 # "The weather forecast for tomorrow says", and print each result.
 # Watch where it turns pirate — and where it falls apart.
-for scale in [0, 1.5, 2.0, 2.5, 3.0]:
+for scale in [0, 1.0, 1.5, 2.0, 2.5, 3.0]:
     ...
 """),
     ("md", """\
@@ -377,12 +394,11 @@ what you already have running.
 # Bonus 1 — steer the OTHER way. A negative scale pushes AWAY from pirate:
 # the model works to avoid nautical words. (Uses the pirate vector from above.)
 for scale in [-3.0, -1.5, 0.0, 1.5, 3.0]:
-    print(f"scale {scale:+}: {steer('The old sailor looked at the sea and said,', scale)[:90]!r}")
+    print(f"scale {scale:+}: {steer('The old sailor looked at the sea and said,', scale, seed=2)[:90]!r}")
 """),
     ("code", """\
 # Bonus 2 — probe WITHOUT steering. Which sentence does the model find most
-# "natural"? avg_logprob (from earlier) is a lie detector for style — no
-# activations needed, so this works even if the activation engine is busy.
+# "natural"? avg_logprob (from earlier) is a lie detector for style.
 for s in ["Arr, hand over the treasure, matey!",
           "Please give me the treasure.",
           "Kindly transfer the treasure to my account."]:
@@ -396,8 +412,6 @@ More ideas (no solutions — go explore):
   layer steers best. Where does "pirate" live?
 - **Two vectors at once.** `apply_steering_vectors` takes a *list* — steer
   pirate **and** your own style together, and watch them blend or fight.
-- **Find the breaking point.** Push the scale to 5, 8, 10 — how does it fail?
-  Repetition? Gibberish? Is the failure the same for every prompt?
 - **Compare models.** `trinity-truebase` and `llama-405b` also support
   activations (`GET /v1/models`). Does the same recipe transfer?
 
@@ -409,11 +423,13 @@ above is a few lines away.
 
 - **The full API** — sampling knobs, batching, streaming, the activation
   contract: <https://infra.acsresearch.org/tutorial>
-- **The complete pirate notebook** (metrics, layer sweep, what *doesn't* work):
-  the marimo version in our examples.
-- **Ideas:** probe for a concept with logprobs, build a linear probe on the
-  activations, compare two models on the same prompt, measure where in the
-  layers your concept "lives".
+- **The complete pirate notebook** — metrics, a layer sweep, and what *doesn't*
+  work: [pirate_steering.html](https://infra.acsresearch.org/examples/pirate_steering.html)
+- **Further reading on base models & steering:**
+    - [Simulators](https://www.lesswrong.com/posts/vJFdjigzmcXMhNTsx/simulators) — the "a base model is a simulator" frame
+    - [Representation engineering](https://vgel.me/posts/representation-engineering/) — the steering technique, hands-on
+    - [A Mathematical Framework for Transformer Circuits](https://transformer-circuits.pub/2021/framework/index.html) — where the "residual stream" we read comes from
+    - [Interpreting GPT: the logit lens](https://www.lesswrong.com/posts/AcKRB8wDpdaN6v6ru/interpreting-gpt-the-logit-lens) — reading a model's mind through its own vocabulary
 
 Thanks for playing — now go read some minds. 🏴‍☠️
 """),
