@@ -10,12 +10,26 @@ A cell is a (kind, body[, stub]) tuple:
   ("code", "...")                     code, identical in both notebooks
   ("code", "<solution>", "<stub>")    code, EXERCISE — stub shown to students
 
+EXERCISE cells are built with `_ex(prompt, solution, stub)`: the `prompt`
+(the ✏️ instructions + hints, plus any shared setup) is single-sourced and
+emitted into BOTH notebooks, so the guidance the student reads and the guidance
+above the worked answer can never drift apart. Only the tail differs.
+
 Run:  python notebooks/workshop/build.py
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
+
+
+def _ex(prompt: str, solution: str, stub: str) -> tuple:
+    """An EXERCISE code cell. `prompt` (✏️ instructions + hints, and any shared
+    setup code) goes into both notebooks verbatim; the solution notebook then
+    gets the worked `solution`, the student notebook the `stub`. Single-sourcing
+    `prompt` is what keeps the two notebooks from disagreeing on the hints."""
+    return ("code", prompt + solution, prompt + stub)
+
 
 CELLS: list[tuple] = [
     ("md", """\
@@ -92,17 +106,18 @@ print("using:", MODEL)
 
 Base models continue text. Let's watch one do it.
 """),
-    ("code",
-     """\
-# ✏️ EXERCISE: complete "The capital of France is" for 8 tokens, temperature 0.
-resp = complete("The capital of France is", max_tokens=8, temperature=0)
-print(repr(resp["choices"][0]["text"]))
-""",
+    _ex(
      """\
 # ✏️ EXERCISE: call complete(...) on "The capital of France is",
 # asking for 8 tokens at temperature 0. Print the completion text.
 # Hint: the text is at resp["choices"][0]["text"].
 # For the params, check out API reference: https://infra.acsresearch.org/tutorial/api
+""",
+     """\
+resp = complete("The capital of France is", max_tokens=8, temperature=0)
+print(repr(resp["choices"][0]["text"]))
+""",
+     """\
 resp = ...
 print(...)
 """),
@@ -154,23 +169,7 @@ Set `echo=true` and `prompt_logprobs`, and the model scores the tokens of a text
 *you* supply — its likelihood under the model. Great for "which phrasing does
 the model prefer?" We use **mean logprob per token** so length doesn't matter.
 """),
-    ("code",
-     """\
-def avg_logprob(text):
-    "Mean logprob/token the model assigns to `text` (higher = more expected)."
-    resp = complete(text, max_tokens=1, temperature=0, echo=True, prompt_logprobs=0)
-    positions = resp["choices"][0]["prompt_logprobs"]  # one entry per token
-    token_logprobs = [
-        list(candidates.values())[0]["logprob"]        # the actual token's logprob
-        for candidates in positions
-        if candidates is not None                      # position 0 has no token before it
-    ]
-    return sum(token_logprobs) / len(token_logprobs)
-
-# ✏️ EXERCISE: which does the model find more natural?
-for sentence in ["The cat sat on the mat.", "The cat sat on the throne of skulls."]:
-    print(f"{avg_logprob(sentence):6.2f}  {sentence}")
-""",
+    _ex(
      """\
 def avg_logprob(text):
     "Mean logprob/token the model assigns to `text` (higher = more expected)."
@@ -186,6 +185,11 @@ def avg_logprob(text):
 # ✏️ EXERCISE: score these two sentences with avg_logprob and print each with its
 # score. Which one does the model find more "expected"? (Guess before running.)
 for sentence in ["The cat sat on the mat.", "The cat sat on the throne of skulls."]:
+""",
+     """\
+    print(f"{avg_logprob(sentence):6.2f}  {sentence}")
+""",
+     """\
     ...
 """),
     ("md", """\
@@ -272,15 +276,16 @@ plain_acts = np.stack([layer16_mean(text) for text in PLAIN])
 print(pirate_acts.shape)
 print(plain_acts.shape)
 """),
-    ("code",
+    _ex(
      """\
-# ✏️ EXERCISE: the steering vector = mean(pirate) - mean(plain).
+# ✏️ EXERCISE: build the direction as the difference of the two class means:
+#   mean of `pirate_acts` minus mean of `plain_acts`, along axis 0.
+""",
+     """\
 pirate_vec = pirate_acts.mean(axis=0) - plain_acts.mean(axis=0)
 print("pirate vector shape:", pirate_vec.shape, " norm:", float(np.linalg.norm(pirate_vec)))
 """,
      """\
-# ✏️ EXERCISE: build the direction as the difference of the two class means:
-#   mean of `pirate_acts` minus mean of `plain_acts`, along axis 0.
 pirate_vec = ...
 print("pirate vector shape:", pirate_vec.shape, " norm:", float(np.linalg.norm(pirate_vec)))
 """),
@@ -309,17 +314,17 @@ def steer(prompt, scale, max_tokens=45, seed=7):
 # scale 0 == no steering. (This runs on the activation engine either way.)
 print("scale 0:", steer("The weather forecast for tomorrow says", 0.0)[:90])
 """),
-    ("code",
+    _ex(
      """\
-# ✏️ EXERCISE: sweep the scale and watch the pirate emerge (then collapse).
-for scale in [0, 1.0, 1.5, 2.0, 2.5, 3.0]:
-    print(f"scale {scale}: {steer('The weather forecast for tomorrow says', scale)[:90]!r}")
-""",
-     """\
-# ✏️ EXERCISE: loop over scales [0, 1.5, 2.0, 2.5, 3.0], call steer(...) on
+# ✏️ EXERCISE: loop over scales [0, 1.0, 1.5, 2.0, 2.5, 3.0], call steer(...) on
 # "The weather forecast for tomorrow says", and print each result.
 # Watch where it turns pirate — and where it falls apart.
 for scale in [0, 1.0, 1.5, 2.0, 2.5, 3.0]:
+""",
+     """\
+    print(f"scale {scale}: {steer('The weather forecast for tomorrow says', scale)[:90]!r}")
+""",
+     """\
     ...
 """),
     ("md", """\
@@ -341,9 +346,15 @@ You've got all the pieces. Pick your **own** style — Shakespeare, legalese,
 haiku, corporate-speak, whatever — write ~6 examples of it and ~6 plain
 counterparts, and steer with it.
 """),
-    ("code",
+    _ex(
      """\
-# ✏️ EXERCISE (open): your own style vector.
+# ✏️ EXERCISE (open): build a vector for a style YOU choose.
+# 1. Fill MY_STYLE with ~6 sentences in your target style.
+# 2. Fill MY_PLAIN with ~6 plain paraphrases (same content, no style).
+# 3. Build the direction (difference of means, like the pirate one).
+# 4. Point steer() at it and sweep the scale on a prompt of your choice.
+""",
+     """\
 MY_STYLE = [
     "To be, or not to be, that is the question.",
     "Shall I compare thee to a summer's day?",
@@ -369,11 +380,6 @@ for scale in [0, 1.5, 2.0, 2.5]:
 pirate_vec = pirate_vec_backup
 """,
      """\
-# ✏️ EXERCISE (open): build a vector for a style YOU choose.
-# 1. Fill MY_STYLE with ~6 sentences in your target style.
-# 2. Fill MY_PLAIN with ~6 plain paraphrases (same content, no style).
-# 3. Build the direction (difference of means, like the pirate one).
-# 4. Point steer() at it and sweep the scale on a prompt of your choice.
 MY_STYLE = [
     ...
 ]
