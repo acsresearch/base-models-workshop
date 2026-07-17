@@ -11,8 +11,11 @@ local setup.
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/acsresearch/base-models-workshop/blob/main/workshop_student.ipynb)
 
 1. Click the badge — the notebook opens in Colab (nothing to install).
-2. **Get access:** sign up with the invite link the instructor shares, and copy
-   your API key (shown once after signup).
+2. **Get access:** at a live workshop, use the invite link your instructor
+   shares — it's instant. Otherwise sign up at
+   [infra.acsresearch.org](https://infra.acsresearch.org): during the private
+   beta an admin reviews new sign-ups and emails you once you're approved.
+   Either way, copy your API key when it's shown (just once).
 3. Run the cells top to bottom; fill in the ones marked **✏️ EXERCISE** — we do
    those together.
 
