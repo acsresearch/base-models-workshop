@@ -92,7 +92,14 @@ def complete(prompt, **params):
         response = requests.post(f"{BASE}/completions", json=body, headers=AUTH, timeout=1200)
         if response.status_code in (429, 502, 503):     # queued / blip / engine cold boot
             print(f"  server busy ({response.status_code}); retrying in 15 s…"); time.sleep(15); continue
-        response.raise_for_status()
+        if response.status_code >= 400:
+            # Surface the API's actual reason, not a bare "400 Client Error".
+            # Validation errors carry it at error.message; fall back to raw text.
+            try:
+                reason = response.json()["error"]["message"]
+            except (ValueError, KeyError, TypeError):
+                reason = response.text.strip() or f"HTTP {response.status_code}"
+            raise RuntimeError(f"{response.status_code} from /v1/completions — {reason}")
         return response.json()
     raise RuntimeError("gave up retrying")
 
