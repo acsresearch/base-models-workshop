@@ -100,7 +100,15 @@ def complete(prompt, **params):
             except (ValueError, KeyError, TypeError):
                 reason = response.text.strip() or f"HTTP {response.status_code}"
             raise RuntimeError(f"{response.status_code} from /v1/completions — {reason}")
-        return response.json()
+        out = response.json()
+        if "error" in out:
+            # A failed cold boot can arrive INSIDE a 200 body (the server commits
+            # the status early) — surface it instead of a KeyError on "choices".
+            err = out["error"]
+            if "cold_boot" in str(err.get("code", "")):
+                print("  engine cold boot failed mid-request; retrying in 15 s…"); time.sleep(15); continue
+            raise RuntimeError(f"API error from /v1/completions — {err.get('message', err)}")
+        return out
     raise RuntimeError("gave up retrying")
 
 # What can we talk to?
